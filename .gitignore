@@ -4,3 +4,9 @@ flash_dump*
 17821-1.pdf
 17821-1.brd
 mestatus.log
+*.bin
+dump*.bin
+flash_dump*
+17821-1.pdf
+17821-1.brd
+mestatus.log
