@@ -1,0 +1,173 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Based on variants/x380_yoga/overridetree.cb, with Thunderbolt and dGPU
+# removed (confirmed absent from this board's block diagram and spec
+# sheet). USB topology, card reader, Ethernet, and SATA/NVMe below are now
+# resolved from the real schematic's block diagram (sheet 2 of the LKL-1
+# 17821 REV 2A schematic) and the user's own live GPIO dump, not guessed.
+#
+# IMPORTANT CONTEXT: this schematic (PCB P/N 17821) is shared across
+# multiple SKUs built from the same PCB family -- vPro/non-vPro CPU, and
+# L380 clamshell vs L380 Yoga convertible (several block-diagram items are
+# explicitly marked "(Yoga only)": touch screen, G-sensor, world-facing
+# camera). This override is written for the plain L380 clamshell --
+# Yoga-only peripherals are deliberately left out below.
+
+chip soc/intel/skylake
+	device domain 0 on
+		device ref south_xhci on
+			# RESOLVED from the schematic block diagram + USB-C connector
+			# pinout sheet (SKT-USB30-46-GP connectors, PS8743B DP/USB
+			# muxes per Type-C port):
+			#   - 2x USB-C (Type-C Port1 "USBC1", Type-C Port2 "USBC2"),
+			#     each full USB3 SuperSpeed + DisplayPort Alt Mode via its
+			#     own PS8743B mux. No Thunderbolt redriver present for
+			#     either -- confirms no TB3, matching the spec sheet.
+			#   - 2x USB-A ("USB3.0 System Port" x2 in the block diagram),
+			#     one of them additionally wired for AOU (Always-On-USB,
+			#     EC-controlled charging while the system is off -- see
+			#     USB_AO_SEL/USB_AO_SEL2/USB3_PORT2_ON signals).
+			#   - Several USB2-only internal links not relevant here:
+			#     webcam, Bluetooth (via the WLAN combo card), optional
+			#     fingerprint reader, optional NFC. Touch screen,
+			#     G-sensor and world-facing camera are Yoga-only and
+			#     excluded.
+			# OC (overcurrent) pin numbers below are still a reasonable
+			# placeholder, not individually traced pin-by-pin -- if a
+			# port's overcurrent protection misbehaves during bring-up,
+			# that's the thing to re-check against the schematic's EC
+			# GPIO section.
+			register "usb2_ports" = "{
+				[0] = USB2_PORT_MID(OC0),		// USB-A (System Port)
+				[1] = USB2_PORT_MID(OC1),		// USB-A w/ AOU (System Port)
+				[2] = USB2_PORT_MID(OC_SKIP),		// Type-C Port1 (USBC1)
+				[3] = USB2_PORT_MID(OC_SKIP),		// Type-C Port2 (USBC2)
+				[4] = USB2_PORT_MID(OC_SKIP),		// internal: webcam
+				[5] = USB2_PORT_MID(OC_SKIP),		// internal: BT (WLAN combo card)
+			}"
+			register "usb3_ports" = "{
+				[0] = USB3_PORT_DEFAULT(OC0),		// USB-A (System Port)
+				[1] = USB3_PORT_DEFAULT(OC1),		// USB-A w/ AOU (System Port)
+				[2] = USB3_PORT_DEFAULT(OC_SKIP),	// Type-C Port1 (USBC1)
+				[3] = USB3_PORT_DEFAULT(OC_SKIP),	// Type-C Port2 (USBC2)
+				[4] = USB3_PORT_DEFAULT(OC_SKIP),	// JSD (SD card reader, RTS5236S-GR)
+			}"
+
+			chip drivers/usb/acpi
+				device ref xhci_root_hub on
+					chip drivers/usb/acpi
+						register "desc" = ""USB-A""
+						register "type" = "UPC_TYPE_A"
+						device ref usb2_port1 on end
+					end
+					chip drivers/usb/acpi
+						register "desc" = ""USB-A (AOU)""
+						register "type" = "UPC_TYPE_A"
+						device ref usb2_port2 on end
+					end
+					chip drivers/usb/acpi
+						register "desc" = ""Type-C Port1""
+						register "type" = "UPC_TYPE_C_USB2_SS_SWITCH"
+						device ref usb2_port3 on end
+					end
+					chip drivers/usb/acpi
+						register "desc" = ""Type-C Port2""
+						register "type" = "UPC_TYPE_C_USB2_SS_SWITCH"
+						device ref usb2_port4 on end
+					end
+					chip drivers/usb/acpi
+						register "desc" = ""Webcam""
+						register "type" = "UPC_TYPE_INTERNAL"
+						device ref usb2_port5 on end
+					end
+					chip drivers/usb/acpi
+						register "desc" = ""Bluetooth""
+						register "type" = "UPC_TYPE_INTERNAL"
+						device ref usb2_port6 on end
+					end
+					chip drivers/usb/acpi
+						register "desc" = ""USB-A""
+						register "type" = "UPC_TYPE_A"
+						device ref usb3_port1 on end
+					end
+					chip drivers/usb/acpi
+						register "desc" = ""USB-A (AOU)""
+						register "type" = "UPC_TYPE_A"
+						device ref usb3_port2 on end
+					end
+					chip drivers/usb/acpi
+						register "desc" = ""Type-C Port1""
+						register "type" = "UPC_TYPE_C_USB2_SS_SWITCH"
+						device ref usb3_port3 on end
+					end
+					chip drivers/usb/acpi
+						register "desc" = ""Type-C Port2""
+						register "type" = "UPC_TYPE_C_USB2_SS_SWITCH"
+						device ref usb3_port4 on end
+					end
+					chip drivers/usb/acpi
+						register "desc" = ""JSD""
+						register "type" = "UPC_TYPE_INTERNAL"
+						device ref usb3_port5 on end
+					end
+				end
+			end
+		end
+
+		# RESOLVED: real GPIO dump confirms SATA pins (SATAXPCIE1,
+		# SATA_DEVSLP1) are live native-function, not NC. The schematic's
+		# block diagram additionally shows the M.2 slot is wired as a
+		# combo "Type M M.2 2280-S3" supporting either SATA 6Gb/s or
+		# PCIe Gen3 x4 (NVMe), with the actual bus determined by which
+		# drive is installed -- a common ThinkPad M.2 design. So: enable
+		# both. Confirm which one is actually populated in this specific
+		# unit with `lspci -nn | grep -i "nvme\|sata"` before finalizing.
+		device ref sata on
+		end
+		# If your unit's drive turns out to be NVMe instead, this needs a
+		# pcie_rp block (PCIe Gen3 x4, per the block diagram's "Port 4
+		# (4x) Gen3 (SSD)") instead of/alongside the sata device above --
+		# ask and I'll add it once you've checked.
+
+		# Card reader -- RESOLVED: schematic block diagram names the exact
+		# chip: Realtek RTS5236S-GR, on a PCIe Gen2 x1 root port
+		# (block diagram: "Port 2 (1x) Gen2 (Card)").
+		device ref pcie_rp1 on
+			register "PcieRpClkReqSupport[0]"		= "true"
+			register "PcieRpClkReqNumber[0]"		= "0"
+			register "PcieRpClkSrcNumber[0]"		= "0"
+			register "PcieRpAdvancedErrorReporting[0]"	= "true"
+			device pci 00.0 on end
+		end
+
+		# M.2 WLAN -- confirmed from spec sheet: Intel Dual Band
+		# Wireless-AC 8265, 802.11ac, Bluetooth 4.1 (combo card),
+		# matching the block diagram's "Type-A M.2 2230-S3" WLAN slot.
+		device ref pcie_rp3 on
+			register "PcieRpClkReqSupport[2]"		= "true"
+			register "PcieRpClkReqNumber[2]"		= "2"
+			register "PcieRpClkSrcNumber[2]"		= "2"
+			register "PcieRpAdvancedErrorReporting[2]"	= "true"
+			register "PcieRpLtrEnable[2]"			= "true"
+			smbios_slot_desc "SlotTypeM2Socket1_DP" "SlotLengthOther" "M.2/A 2230" "SlotDataBusWidth1X"
+		end
+
+		# RESOLVED: Ethernet IS part of this board design -- the block
+		# diagram explicitly shows an Intel I219-LM/V GbE PHY feeding a
+		# physical "MiniRJ45" connector (confirmed again in the dedicated
+		# LAN schematic sheet: "UNIQUE RJ45 CONN (LAN1)", with
+		# -RJ45_LINKUP/-RJ45_ACTIVITY signals wired to real LEDs). This
+		# contradicts the generic online spec sheet, which listed
+		# "Ethernet LAN: No" -- that sheet was very likely describing a
+		# different SKU/region variant built from the same PCB family.
+		# Confirm RJ45 is physically present on YOUR unit (look at the
+		# chassis) before relying on this -- if your unit has no RJ45
+		# port, comment this whole block back out.
+		device ref gbe on
+			register "LanClkReqSupported"	= "true"
+			register "LanClkReqNumber"	= "3"
+			register "EnableLanLtr"	= "true"
+			register "EnableLanK1Off"	= "true"
+		end
+	end
+end
